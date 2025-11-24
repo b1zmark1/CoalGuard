@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+
+# Environments
+venv/
+.env
+.venv
+
+# Data and artifacts
+catboost_info/
+mlruns/
+
+# OS / tools
+.DS_Store
+Thumbs.db
+

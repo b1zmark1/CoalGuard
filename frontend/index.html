@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CoalGuard — контроль штабелей</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  </head>
+  <body>
+    <!-- Login Screen -->
+    <div id="login-screen" class="login-screen">
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="brand-mark">CG</div>
+          <div>
+            <div class="brand-title">CoalGuard</div>
+            <div class="muted">Доступ по учетной записи</div>
+          </div>
+        </div>
+        <form id="login-form" class="login-form">
+          <label>
+            <span>Логин</span>
+            <input type="text" id="login-username" placeholder="admin" required />
+          </label>
+          <label>
+            <span>Пароль</span>
+            <input type="password" id="login-password" placeholder="1234" required />
+          </label>
+          <button type="submit" class="btn full">Войти</button>
+          <div id="login-error" class="login-error" style="display: none;"></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Main App -->
+    <div id="main-app" style="display: none;">
+      <div class="app-shell">
+        <aside class="sidebar">
+          <div class="brand">
+            <div class="brand-mark">CG</div>
+            <div>
+              <div>CoalGuard</div>
+              <div class="muted" style="font-size: 13px">Контроль штабелей и возгораний</div>
+            </div>
+          </div>
+          <div class="nav">
+            <button class="active" data-view="dashboard">Мониторинг</button>
+            <button data-view="upload">Загрузка CSV</button>
+          </div>
+          <div class="pill">
+            Система рассчитывает риск возгорания в горизонте 3 суток. Загружайте актуальные CSV с погодой и замерами, чтобы прогноз оставался свежим.
+          </div>
+        </aside>
+
+        <main>
+          <header class="topbar">
+            <div>
+              <div class="page-title">Ситуация по штабелям</div>
+              <div class="muted">Фокус на ближайшие 3 дня</div>
+            </div>
+            <div class="profile">
+              <img src="https://api.dicebear.com/7.x/identicon/svg?seed=coal" alt="user" />
+              <div>
+                <div class="name" id="user-name">admin</div>
+                <div class="role">Диспетчер</div>
+              </div>
+            </div>
+          </header>
+
+          <section id="dashboard" class="view active">
+            <div class="cards">
+              <div class="card">
+                <h3>Без риска в 3 дня</h3>
+                <strong id="safe-count">--</strong>
+                <div class="trend">По данным прогноза</div>
+              </div>
+              <div class="card">
+                <h3>Есть риск в 3 дня</h3>
+                <strong id="risk-count">--</strong>
+                <div class="trend">Нужен осмотр/орошение</div>
+              </div>
+              <div class="card">
+                <h3>Порог воздуха</h3>
+                <strong id="air-temp-threshold">--</strong>
+                <div class="trend">Температура, °C</div>
+              </div>
+              <div class="card">
+                <h3>Последнее обновление</h3>
+                <strong id="sync-time">--</strong>
+                <div class="trend">Сервер прогноза</div>
+              </div>
+            </div>
+
+            <div class="grid stack-grid">
+              <div class="panel">
+                <header>
+                  <div>
+                    <div class="panel-title">Штабели</div>
+                    <div class="muted">Кликните строку слева, чтобы увидеть детали</div>
+                  </div>
+                  <div class="actions">
+                    <input class="badge-soft" id="search-stack" placeholder="Поиск по номеру или месту..." />
+                  </div>
+                </header>
+                <div class="table-wrap">
+                  <table class="table" id="stack-table">
+                    <thead>
+                      <tr>
+                        <th>Штабель</th>
+                        <th>Локация</th>
+                        <th>Температура</th>
+                        <th>Риск 3 суток</th>
+                        <th>Статус</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel" id="stack-details-panel">
+                <header>
+                  <div>
+                    <div class="panel-title" id="stack-details-title">Выберите штабель</div>
+                    <div class="muted" id="stack-details-subtitle">Данные появятся после выбора</div>
+                  </div>
+                </header>
+                <div id="stack-details-content" class="stack-details muted">
+                  Нажмите на строку слева, чтобы увидеть параметры штабеля и прогноз.
+                </div>
+                <div class="chart-wrap" id="stack-chart-container" style="display: none;">
+                  <canvas id="stack-climate-chart"></canvas>
+                </div>
+                <div class="trend" id="stack-note" style="display: none;"></div>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-top: 20px;">
+              <header>
+                <div>
+                  <div class="panel-title">Воспламенения</div>
+                  <div class="muted">Список событий с фильтром по датам</div>
+                </div>
+                <div class="actions">
+                  <input type="date" id="fire-start-date" class="badge-soft" />
+                  <span style="margin: 0 8px; color: #7b8a9a;">—</span>
+                  <input type="date" id="fire-end-date" class="badge-soft" />
+                  <button class="btn secondary" id="filter-fires" style="margin-left: 12px;">Показать</button>
+                </div>
+              </header>
+              <div class="table-wrap">
+                <table class="table" id="fires-table">
+                  <thead>
+                    <tr>
+                      <th>Начало</th>
+                      <th>Окончание</th>
+                      <th>Штабель</th>
+                      <th>Площадка</th>
+                      <th>Вес (т)</th>
+                      <th>Класс</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section id="upload" class="view">
+            <div class="panel">
+              <header>
+                <div>
+                  <div class="panel-title">Загрузка CSV</div>
+                  <div class="muted">Поддерживаются supplies, temperature, weather, fires</div>
+                </div>
+                <div class="actions">
+                  <label class="toggle">
+                    <input type="checkbox" id="auto-validate" checked />
+                  </label>
+                  <span class="muted" style="font-size: 13px">Проверять файл автоматически</span>
+                </div>
+              </header>
+              <div class="upload-area" id="upload-area">
+                <input type="file" id="file-input" accept=".csv" />
+                <h3>Перетащите CSV сюда</h3>
+                <div class="helper">или <button class="btn secondary" id="choose-file" type="button">выберите файл</button></div>
+                <div class="trend" style="margin-top: 8px">Доступен drag-and-drop</div>
+              </div>
+              <div class="pill-row" style="margin-top: 12px">
+                <span class="badge-soft">Температура и влажность</span>
+                <span class="badge-soft">Погодные данные</span>
+                <span class="badge-soft">История пожаров</span>
+              </div>
+              <div id="upload-feedback" class="trend" style="margin-top: 10px"></div>
+            </div>
+
+            <div class="panel upload-history">
+              <header>
+                <div>
+                  <div class="panel-title">История загрузок</div>
+                  <div class="muted">Последние файлы и статус обработки</div>
+                </div>
+                <div class="actions">
+                  <button class="btn secondary" id="refresh-history" type="button">Обновить</button>
+                </div>
+              </header>
+              <table class="table" id="history-table">
+                <thead>
+                  <tr>
+                    <th>Дата</th>
+                    <th>Файл</th>
+                    <th>Статус</th>
+                    <th>Строк</th>
+                    <th>Комментарий</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

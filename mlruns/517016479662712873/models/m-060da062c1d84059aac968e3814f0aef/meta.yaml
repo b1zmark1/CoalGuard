@@ -1,0 +1,10 @@
+artifact_location: file:E:/Projects/GlowByteHack/mlruns/517016479662712873/models/m-060da062c1d84059aac968e3814f0aef/artifacts
+creation_timestamp: 1763914183926
+experiment_id: '517016479662712873'
+last_updated_timestamp: 1763914192838
+model_id: m-060da062c1d84059aac968e3814f0aef
+model_type: null
+name: cat_model
+source_run_id: 34214489d900447da36aee79bfa0880f
+status: 2
+status_message: null
