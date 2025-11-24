@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Test Auth</title>
+</head>
+<body>
+    <h1>Test Authentication</h1>
+    <button onclick="testAuth()">Test /stacks endpoint</button>
+    <div id="result"></div>
+    
+    <script>
+        async function testAuth() {
+            const username = "admin";
+            const password = "1234";
+            const credentials = btoa(`${username}:${password}`);
+            
+            const resultDiv = document.getElementById("result");
+            resultDiv.innerHTML = "Testing...";
+            
+            try {
+                const response = await fetch("http://127.0.0.1:8000/stacks", {
+                    headers: {
+                        "Authorization": `Basic ${credentials}`
+                    }
+                });
+                
+                console.log("Status:", response.status);
+                console.log("Headers:", [...response.headers.entries()]);
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    resultDiv.innerHTML = `<pre>Success! Data: ${JSON.stringify(data, null, 2)}</pre>`;
+                } else {
+                    const text = await response.text();
+                    resultDiv.innerHTML = `<pre>Error ${response.status}: ${text}</pre>`;
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `<pre>Error: ${error.message}</pre>`;
+                console.error("Error:", error);
+            }
+        }
+    </script>
+</body>
+</html>
+

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Debug Connection</title>
+    <style>
+        body { font-family: Arial; padding: 20px; background: #0a1628; color: #e6eef2; }
+        .test { margin: 20px 0; padding: 15px; background: #1a2332; border-radius: 8px; }
+        button { padding: 10px 20px; margin: 5px; background: #7bdcb5; color: #0a1628; border: none; border-radius: 4px; cursor: pointer; }
+        .success { color: #7bdcb5; }
+        .error { color: #f25f5c; }
+        pre { background: #0a1628; padding: 10px; border-radius: 4px; overflow-x: auto; }
+    </style>
+</head>
+<body>
+    <h1>🔍 CoalGuard - Connection Debug</h1>
+    
+    <div class="test">
+        <h2>Test 1: Backend Health Check</h2>
+        <button onclick="testHealth()">Test /health</button>
+        <div id="health-result"></div>
+    </div>
+    
+    <div class="test">
+        <h2>Test 2: Backend Root</h2>
+        <button onclick="testRoot()">Test /</button>
+        <div id="root-result"></div>
+    </div>
+    
+    <div class="test">
+        <h2>Test 3: Authentication Test</h2>
+        <button onclick="testAuth()">Test /stacks (with auth)</button>
+        <div id="auth-result"></div>
+    </div>
+    
+    <div class="test">
+        <h2>Test 4: Direct Fetch Test</h2>
+        <button onclick="testDirect()">Direct Fetch</button>
+        <div id="direct-result"></div>
+    </div>
+    
+    <script>
+        const API_BASE = "http://127.0.0.1:8000";
+        
+        async function testHealth() {
+            const result = document.getElementById("health-result");
+            result.innerHTML = "Testing...";
+            
+            try {
+                const res = await fetch(`${API_BASE}/health`);
+                const data = await res.json();
+                result.innerHTML = `<pre class="success">✅ Success: ${JSON.stringify(data, null, 2)}</pre>`;
+            } catch (e) {
+                result.innerHTML = `<pre class="error">❌ Error: ${e.message}</pre>`;
+            }
+        }
+        
+        async function testRoot() {
+            const result = document.getElementById("root-result");
+            result.innerHTML = "Testing...";
+            
+            try {
+                const res = await fetch(`${API_BASE}/`);
+                const data = await res.json();
+                result.innerHTML = `<pre class="success">✅ Success: ${JSON.stringify(data, null, 2)}</pre>`;
+            } catch (e) {
+                result.innerHTML = `<pre class="error">❌ Error: ${e.message}</pre>`;
+            }
+        }
+        
+        async function testAuth() {
+            const result = document.getElementById("auth-result");
+            result.innerHTML = "Testing...";
+            
+            const username = "admin";
+            const password = "1234";
+            const credentials = btoa(`${username}:${password}`);
+            
+            try {
+                console.log("Fetching with auth:", `${API_BASE}/stacks`);
+                console.log("Headers:", { "Authorization": `Basic ${credentials}` });
+                
+                const res = await fetch(`${API_BASE}/stacks`, {
+                    headers: {
+                        "Authorization": `Basic ${credentials}`
+                    }
+                });
+                
+                console.log("Response status:", res.status);
+                console.log("Response headers:", [...res.headers.entries()]);
+                
+                if (res.ok) {
+                    const data = await res.json();
+                    result.innerHTML = `<pre class="success">✅ Success (${res.status}): ${JSON.stringify(data, null, 2)}</pre>`;
+                } else {
+                    const text = await res.text();
+                    result.innerHTML = `<pre class="error">❌ Error ${res.status}: ${text}</pre>`;
+                }
+            } catch (e) {
+                result.innerHTML = `<pre class="error">❌ Exception: ${e.message}<br>Stack: ${e.stack}</pre>`;
+                console.error("Full error:", e);
+            }
+        }
+        
+        async function testDirect() {
+            const result = document.getElementById("direct-result");
+            result.innerHTML = "Testing...";
+            
+            try {
+                // Test with XMLHttpRequest as alternative
+                const xhr = new XMLHttpRequest();
+                xhr.open('GET', `${API_BASE}/health`, true);
+                xhr.onload = function() {
+                    if (xhr.status === 200) {
+                        result.innerHTML = `<pre class="success">✅ XMLHttpRequest Success: ${xhr.responseText}</pre>`;
+                    } else {
+                        result.innerHTML = `<pre class="error">❌ XMLHttpRequest Error ${xhr.status}: ${xhr.responseText}</pre>`;
+                    }
+                };
+                xhr.onerror = function() {
+                    result.innerHTML = `<pre class="error">❌ XMLHttpRequest Network Error</pre>`;
+                };
+                xhr.send();
+            } catch (e) {
+                result.innerHTML = `<pre class="error">❌ Error: ${e.message}</pre>`;
+            }
+        }
+        
+        // Auto-test on load
+        window.addEventListener('load', () => {
+            console.log("Debug page loaded");
+            testHealth();
+        });
+    </script>
+</body>
+</html>
+

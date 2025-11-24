@@ -19,13 +19,18 @@ from pathlib import Path
 import os
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
-from catboost import CatBoostClassifier
+from secrets import compare_digest
 from sqlalchemy import Boolean, Column, Date, DateTime as SATime, Float, ForeignKey, Integer, String, create_engine, func
 from sqlalchemy.orm import Session, declarative_base, relationship, sessionmaker
 import pandas as pd
+try:
+    from catboost import CatBoostClassifier
+except ImportError:
+    CatBoostClassifier = None  # type: ignore
 try:
     import mlflow
     import mlflow.catboost
@@ -35,9 +40,10 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "db.sqlite3"
 DATABASE_URL = f"sqlite:///{DB_PATH}"
-CAT_MODEL_RUN_ID = os.getenv("34214489d900447da36aee79bfa0880f")
+CAT_MODEL_RUN_ID = os.getenv("MLFLOW_RUN_ID", "34214489d900447da36aee79bfa0880f")
 CAT_MODEL_ARTIFACT = os.getenv("MLFLOW_ARTIFACT_PATH", "cat_model")
 MODEL_THRESHOLD = float(os.getenv("MODEL_THRESHOLD", "0.5"))
+AIR_TEMP_THRESHOLD = float(os.getenv("AIR_TEMP_THRESHOLD", "50.0"))  # Порог температуры воздуха
 
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -113,6 +119,20 @@ class UploadHistory(Base):
     message = Column(String, default="")
 
 
+class Fire(Base):
+    __tablename__ = "fires"
+    id = Column(Integer, primary_key=True)
+    stack_id = Column(String, ForeignKey("stacks.id"), nullable=False, index=True)
+    start_date = Column(Date, nullable=False)
+    end_date = Column(Date, nullable=True)
+    report_date = Column(Date, nullable=False)
+    weight_t = Column(Float, nullable=True)
+    grade = Column(String, nullable=True)
+    storage_id = Column(String, nullable=True)
+    
+    stack = relationship("Stack")
+
+
 # ---------------------- Schemas ---------------------- #
 class StackOut(BaseModel):
     id: str
@@ -123,7 +143,7 @@ class StackOut(BaseModel):
     grade: str
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 
 class ForecastOut(BaseModel):
@@ -140,8 +160,8 @@ class ClimatePointOut(BaseModel):
     wind: float
 
     class Config:
-        orm_mode = True
-        allow_population_by_field_name = True
+        from_attributes = True
+        populate_by_name = True
 
 
 class MetricOut(BaseModel):
@@ -165,7 +185,7 @@ class UserOut(UserIn):
     id: int
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 
 class UploadOut(BaseModel):
@@ -177,7 +197,21 @@ class UploadOut(BaseModel):
     message: str
 
     class Config:
-        orm_mode = True
+        from_attributes = True
+
+
+class FireOut(BaseModel):
+    id: int
+    stack_id: str
+    start_date: dt.date
+    end_date: Optional[dt.date]
+    report_date: dt.date
+    weight_t: Optional[float]
+    grade: Optional[str]
+    storage_id: Optional[str]
+
+    class Config:
+        from_attributes = True
 
 
 class PredictRequest(BaseModel):
@@ -203,7 +237,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-cat_model: Optional[CatBoostClassifier] = None
+security = HTTPBasic()
+
+cat_model: Optional[CatBoostClassifier] = None  # type: ignore
 cat_model_run_id: Optional[str] = CAT_MODEL_RUN_ID
 
 
@@ -213,6 +249,19 @@ def get_session():
         yield db
     finally:
         db.close()
+
+
+def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)):
+    correct_username = "admin"
+    correct_password = "1234"
+    if not (compare_digest(credentials.username, correct_username) and 
+            compare_digest(credentials.password, correct_password)):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+    return credentials.username
 
 
 # ---------------------- Seed data ---------------------- #
@@ -286,6 +335,17 @@ def seed(db: Session) -> None:
         UploadHistory(filename="fires.csv", status="error", rows=0, message="stack_id column missing"),
     ]
     db.add_all(uploads)
+    
+    # Seed fires data
+    fires = [
+        Fire(stack_id="E22", start_date=dt.date(2025, 11, 23), end_date=dt.date(2025, 11, 25), 
+             report_date=dt.date(2025, 11, 24), weight_t=150.5, grade="A1", storage_id="Yard-4"),
+        Fire(stack_id="A12", start_date=dt.date(2025, 11, 20), end_date=dt.date(2025, 11, 22),
+             report_date=dt.date(2025, 11, 21), weight_t=200.0, grade="A1", storage_id="Yard-1"),
+        Fire(stack_id="B14", start_date=dt.date(2025, 11, 15), end_date=dt.date(2025, 11, 17),
+             report_date=dt.date(2025, 11, 16), weight_t=180.3, grade="A1", storage_id="Yard-2"),
+    ]
+    db.add_all(fires)
     db.commit()
 
 
@@ -309,6 +369,11 @@ def startup() -> None:
             print("MLFLOW_RUN_ID not provided; prediction endpoint will be disabled.")
         if mlflow is None:
             print("mlflow not installed; prediction endpoint will be disabled.")
+
+
+@app.get("/")
+def root() -> dict:
+    return {"message": "CoalGuard API", "version": "0.1.0", "docs": "/docs"}
 
 
 @app.get("/health")
@@ -335,12 +400,14 @@ def predict(payload: PredictRequest):
 
 
 @app.get("/stacks", response_model=List[StackOut])
-def get_stacks(db: Session = Depends(get_session)):
-    return db.query(Stack).all()
+def get_stacks(db: Session = Depends(get_session), username: str = Depends(verify_credentials)):
+    stacks = db.query(Stack).order_by(Stack.id).all()
+    return stacks
 
 
 @app.get("/forecast", response_model=List[ForecastOut])
-def get_forecast(stack_id: Optional[str] = None, db: Session = Depends(get_session)):
+def get_forecast(stack_id: Optional[str] = None, db: Session = Depends(get_session), 
+                 username: str = Depends(verify_credentials)):
     query = db.query(Forecast)
     if stack_id:
         query = query.filter(Forecast.stack_id == stack_id)
@@ -355,7 +422,8 @@ def get_forecast(stack_id: Optional[str] = None, db: Session = Depends(get_sessi
 
 
 @app.get("/climate", response_model=List[ClimatePointOut])
-def get_climate(stack_id: str, db: Session = Depends(get_session)):
+def get_climate(stack_id: str, db: Session = Depends(get_session), 
+                username: str = Depends(verify_credentials)):
     points = (
         db.query(ClimatePoint)
         .filter(ClimatePoint.stack_id == stack_id)
@@ -405,7 +473,8 @@ def create_user(payload: UserIn, db: Session = Depends(get_session)):
 
 
 @app.post("/upload", response_model=UploadOut, status_code=201)
-async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_session)):
+async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_session), 
+                      username: str = Depends(verify_credentials)):
     content = await file.read()
     rows_estimate = max(1, content.count(b"\n"))
     status = "uploaded" if file.filename.endswith(".csv") else "error"
@@ -418,5 +487,28 @@ async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_se
 
 
 @app.get("/upload/history", response_model=List[UploadOut])
-def upload_history(db: Session = Depends(get_session)):
+def upload_history(db: Session = Depends(get_session), username: str = Depends(verify_credentials)):
     return db.query(UploadHistory).order_by(UploadHistory.created_at.desc()).all()
+
+
+@app.get("/fires", response_model=List[FireOut])
+def get_fires(
+    start_date: Optional[dt.date] = None,
+    end_date: Optional[dt.date] = None,
+    stack_id: Optional[str] = None,
+    db: Session = Depends(get_session),
+    username: str = Depends(verify_credentials)
+):
+    query = db.query(Fire)
+    if stack_id:
+        query = query.filter(Fire.stack_id == stack_id)
+    if start_date:
+        query = query.filter(Fire.start_date >= start_date)
+    if end_date:
+        query = query.filter(Fire.start_date <= end_date)
+    return query.order_by(Fire.start_date.desc()).all()
+
+
+@app.get("/air-temp-threshold")
+def get_air_temp_threshold(username: str = Depends(verify_credentials)):
+    return {"threshold": AIR_TEMP_THRESHOLD}
