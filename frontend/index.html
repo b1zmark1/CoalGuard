@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CoalGuard — контроль штабелей</title>
+    <title>CoalGuard - Fire Risk Dashboard</title>
     <link
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap"
       rel="stylesheet"
@@ -19,19 +19,19 @@
           <div class="brand-mark">CG</div>
           <div>
             <div class="brand-title">CoalGuard</div>
-            <div class="muted">Доступ по учетной записи</div>
+            <div class="muted">Fire risk control for coal storage</div>
           </div>
         </div>
         <form id="login-form" class="login-form">
           <label>
-            <span>Логин</span>
+            <span>Username</span>
             <input type="text" id="login-username" placeholder="admin" required />
           </label>
           <label>
-            <span>Пароль</span>
+            <span>Password</span>
             <input type="password" id="login-password" placeholder="1234" required />
           </label>
-          <button type="submit" class="btn full">Войти</button>
+          <button type="submit" class="btn full">Login</button>
           <div id="login-error" class="login-error" style="display: none;"></div>
         </form>
       </div>
@@ -45,29 +45,30 @@
             <div class="brand-mark">CG</div>
             <div>
               <div>CoalGuard</div>
-              <div class="muted" style="font-size: 13px">Контроль штабелей и возгораний</div>
+              <div class="muted" style="font-size: 13px">Fire prediction and monitoring</div>
             </div>
           </div>
           <div class="nav">
-            <button class="active" data-view="dashboard">Мониторинг</button>
-            <button data-view="upload">Загрузка CSV</button>
+            <button class="active" data-view="dashboard">Dashboard</button>
+            <button data-view="upload">Upload CSV</button>
           </div>
           <div class="pill">
-            Система рассчитывает риск возгорания в горизонте 3 суток. Загружайте актуальные CSV с погодой и замерами, чтобы прогноз оставался свежим.
+            Upload operational CSVs to refresh model features and 3-day fire risk predictions. Files are saved to the
+            Data folder and pushed into the database for the dashboard.
           </div>
         </aside>
 
         <main>
           <header class="topbar">
             <div>
-              <div class="page-title">Ситуация по штабелям</div>
-              <div class="muted">Фокус на ближайшие 3 дня</div>
+              <div class="page-title">Stacks overview</div>
+              <div class="muted">Live 3-day fire risk outlook</div>
             </div>
             <div class="profile">
               <img src="https://api.dicebear.com/7.x/identicon/svg?seed=coal" alt="user" />
               <div>
                 <div class="name" id="user-name">admin</div>
-                <div class="role">Диспетчер</div>
+                <div class="role">Operator</div>
               </div>
             </div>
           </header>
@@ -75,24 +76,24 @@
           <section id="dashboard" class="view active">
             <div class="cards">
               <div class="card">
-                <h3>Без риска в 3 дня</h3>
+                <h3>Stacks OK (3d)</h3>
                 <strong id="safe-count">--</strong>
-                <div class="trend">По данным прогноза</div>
+                <div class="trend">No alerts in 3-day window</div>
               </div>
               <div class="card">
-                <h3>Есть риск в 3 дня</h3>
+                <h3>Stacks at risk (3d)</h3>
                 <strong id="risk-count">--</strong>
-                <div class="trend">Нужен осмотр/орошение</div>
+                <div class="trend">Model risk alerts</div>
               </div>
               <div class="card">
-                <h3>Порог воздуха</h3>
+                <h3>Air temp threshold</h3>
                 <strong id="air-temp-threshold">--</strong>
-                <div class="trend">Температура, °C</div>
+                <div class="trend">Maximum allowed °C</div>
               </div>
               <div class="card">
-                <h3>Последнее обновление</h3>
+                <h3>Last sync</h3>
                 <strong id="sync-time">--</strong>
-                <div class="trend">Сервер прогноза</div>
+                <div class="trend">Local time</div>
               </div>
             </div>
 
@@ -100,22 +101,22 @@
               <div class="panel">
                 <header>
                   <div>
-                    <div class="panel-title">Штабели</div>
-                    <div class="muted">Кликните строку слева, чтобы увидеть детали</div>
+                    <div class="panel-title">Stacks</div>
+                    <div class="muted">Click a stack to see details and climate curve</div>
                   </div>
                   <div class="actions">
-                    <input class="badge-soft" id="search-stack" placeholder="Поиск по номеру или месту..." />
+                    <input class="badge-soft" id="search-stack" placeholder="Search by stack id or location..." />
                   </div>
                 </header>
                 <div class="table-wrap">
                   <table class="table" id="stack-table">
                     <thead>
                       <tr>
-                        <th>Штабель</th>
-                        <th>Локация</th>
-                        <th>Температура</th>
-                        <th>Риск 3 суток</th>
-                        <th>Статус</th>
+                        <th>Stack</th>
+                        <th>Location</th>
+                        <th>Max temp</th>
+                        <th>Risk in 3 days</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody></tbody>
@@ -126,12 +127,12 @@
               <div class="panel" id="stack-details-panel">
                 <header>
                   <div>
-                    <div class="panel-title" id="stack-details-title">Выберите штабель</div>
-                    <div class="muted" id="stack-details-subtitle">Данные появятся после выбора</div>
+                    <div class="panel-title" id="stack-details-title">Stack details</div>
+                    <div class="muted" id="stack-details-subtitle">Select a stack to view metrics</div>
                   </div>
                 </header>
                 <div id="stack-details-content" class="stack-details muted">
-                  Нажмите на строку слева, чтобы увидеть параметры штабеля и прогноз.
+                  Choose a stack from the table to load climate, risk, and operational context.
                 </div>
                 <div class="chart-wrap" id="stack-chart-container" style="display: none;">
                   <canvas id="stack-climate-chart"></canvas>
@@ -140,29 +141,76 @@
               </div>
             </div>
 
+            <div class="grid" style="margin-top: 20px;">
+              <div class="panel">
+                <header>
+                  <div>
+                    <div class="panel-title">Fire Risk Calendar</div>
+                    <div class="muted">Model alerts by date and stack</div>
+                  </div>
+                </header>
+                <div class="table-wrap">
+                  <table class="table" id="forecast-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Probability</th>
+                        <th>Stacks</th>
+                        <th>Note</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel">
+                <header>
+                  <div>
+                    <div class="panel-title">Model Quality</div>
+                    <div class="muted">Precision / Recall / F1 per stack</div>
+                  </div>
+                </header>
+                <div class="table-wrap">
+                  <table class="table" id="metrics-table">
+                    <thead>
+                      <tr>
+                        <th>Stack</th>
+                        <th>Precision</th>
+                        <th>Recall</th>
+                        <th>F1</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
             <div class="panel" style="margin-top: 20px;">
               <header>
                 <div>
-                  <div class="panel-title">Воспламенения</div>
-                  <div class="muted">Список событий с фильтром по датам</div>
+                  <div class="panel-title">Fire incidents</div>
+                  <div class="muted">Reported fires and storage info</div>
                 </div>
                 <div class="actions">
                   <input type="date" id="fire-start-date" class="badge-soft" />
-                  <span style="margin: 0 8px; color: #7b8a9a;">—</span>
+                  <span style="margin: 0 8px; color: #7b8a9a;">to</span>
                   <input type="date" id="fire-end-date" class="badge-soft" />
-                  <button class="btn secondary" id="filter-fires" style="margin-left: 12px;">Показать</button>
+                  <button class="btn secondary" id="filter-fires" style="margin-left: 12px;">Apply</button>
                 </div>
               </header>
               <div class="table-wrap">
                 <table class="table" id="fires-table">
                   <thead>
                     <tr>
-                      <th>Начало</th>
-                      <th>Окончание</th>
-                      <th>Штабель</th>
-                      <th>Площадка</th>
-                      <th>Вес (т)</th>
-                      <th>Класс</th>
+                      <th>Start</th>
+                      <th>End</th>
+                      <th>Stack</th>
+                      <th>Storage</th>
+                      <th>Weight (t)</th>
+                      <th>Grade</th>
                     </tr>
                   </thead>
                   <tbody></tbody>
@@ -175,26 +223,26 @@
             <div class="panel">
               <header>
                 <div>
-                  <div class="panel-title">Загрузка CSV</div>
-                  <div class="muted">Поддерживаются supplies, temperature, weather, fires</div>
+                  <div class="panel-title">Upload CSV</div>
+                  <div class="muted">Upload supplies, temperature, weather, or fires files</div>
                 </div>
                 <div class="actions">
                   <label class="toggle">
                     <input type="checkbox" id="auto-validate" checked />
                   </label>
-                  <span class="muted" style="font-size: 13px">Проверять файл автоматически</span>
+                  <span class="muted" style="font-size: 13px">Auto-validate CSV format</span>
                 </div>
               </header>
               <div class="upload-area" id="upload-area">
                 <input type="file" id="file-input" accept=".csv" />
-                <h3>Перетащите CSV сюда</h3>
-                <div class="helper">или <button class="btn secondary" id="choose-file" type="button">выберите файл</button></div>
-                <div class="trend" style="margin-top: 8px">Доступен drag-and-drop</div>
+                <h3>Drop CSV files here</h3>
+                <div class="helper">or <button class="btn secondary" id="choose-file" type="button">Choose file</button></div>
+                <div class="trend" style="margin-top: 8px">Supports drag-and-drop</div>
               </div>
               <div class="pill-row" style="margin-top: 12px">
-                <span class="badge-soft">Температура и влажность</span>
-                <span class="badge-soft">Погодные данные</span>
-                <span class="badge-soft">История пожаров</span>
+                <span class="badge-soft">Data stored in local Data folder</span>
+                <span class="badge-soft">Automatic model refresh</span>
+                <span class="badge-soft">Checks column consistency</span>
               </div>
               <div id="upload-feedback" class="trend" style="margin-top: 10px"></div>
             </div>
@@ -202,21 +250,21 @@
             <div class="panel upload-history">
               <header>
                 <div>
-                  <div class="panel-title">История загрузок</div>
-                  <div class="muted">Последние файлы и статус обработки</div>
+                  <div class="panel-title">Upload history</div>
+                  <div class="muted">Recent CSV uploads and statuses</div>
                 </div>
                 <div class="actions">
-                  <button class="btn secondary" id="refresh-history" type="button">Обновить</button>
+                  <button class="btn secondary" id="refresh-history" type="button">Refresh</button>
                 </div>
               </header>
               <table class="table" id="history-table">
                 <thead>
                   <tr>
-                    <th>Дата</th>
-                    <th>Файл</th>
-                    <th>Статус</th>
-                    <th>Строк</th>
-                    <th>Комментарий</th>
+                    <th>When</th>
+                    <th>File</th>
+                    <th>Status</th>
+                    <th>Rows</th>
+                    <th>Message</th>
                   </tr>
                 </thead>
                 <tbody></tbody>

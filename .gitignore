@@ -10,6 +10,8 @@ venv/
 # Data and artifacts
 catboost_info/
 mlruns/
+*.sqlite3
+*.db
 
 # OS / tools
 .DS_Store

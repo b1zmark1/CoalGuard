@@ -17,7 +17,7 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 import os
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,6 +27,8 @@ from secrets import compare_digest
 from sqlalchemy import Boolean, Column, Date, DateTime as SATime, Float, ForeignKey, Integer, String, create_engine, func
 from sqlalchemy.orm import Session, declarative_base, relationship, sessionmaker
 import pandas as pd
+import numpy as np
+from sklearn.metrics import precision_recall_fscore_support
 try:
     from catboost import CatBoostClassifier
 except ImportError:
@@ -36,14 +38,18 @@ try:
     import mlflow.catboost
 except ImportError:
     mlflow = None  # type: ignore
+import DataFeaturing as df_utils
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "db.sqlite3"
+DATA_PATH = BASE_DIR.parent / "Data"
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 CAT_MODEL_RUN_ID = os.getenv("MLFLOW_RUN_ID", "34214489d900447da36aee79bfa0880f")
 CAT_MODEL_ARTIFACT = os.getenv("MLFLOW_ARTIFACT_PATH", "cat_model")
 MODEL_THRESHOLD = float(os.getenv("MODEL_THRESHOLD", "0.5"))
-AIR_TEMP_THRESHOLD = float(os.getenv("AIR_TEMP_THRESHOLD", "50.0"))  # Порог температуры воздуха
+AIR_TEMP_THRESHOLD = float(os.getenv("AIR_TEMP_THRESHOLD", "50.0"))
+
+df_utils.DATA_DIR = DATA_PATH  # ensure pipeline reads project-level Data folder
 
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -260,8 +266,171 @@ def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Basic"},
-        )
+    )
     return credentials.username
+
+
+# ---------------------- Data pipeline helpers ---------------------- #
+def _mode_value(series: pd.Series) -> Optional[str]:
+    series = series.dropna()
+    if series.empty:
+        return None
+    return str(series.mode().iloc[0])
+
+
+def _sigmoid(arr: np.ndarray) -> np.ndarray:
+    arr = np.clip(arr, -15, 15)
+    return 1 / (1 + np.exp(-arr))
+
+
+def build_storage_map(temperature: pd.DataFrame, supplies: pd.DataFrame) -> Dict[str, str]:
+    frames = []
+    if "storage_id" in temperature.columns:
+        frames.append(temperature[["stack_id", "storage_id"]])
+    if "storage_id" in supplies.columns:
+        frames.append(supplies[["stack_id", "storage_id"]])
+    if not frames:
+        return {}
+    mapping: Dict[str, str] = {}
+    merged = pd.concat(frames, ignore_index=True)
+    for stack_id, group in merged.groupby("stack_id"):
+        val = _mode_value(group["storage_id"])
+        if val:
+            mapping[str(stack_id)] = str(val)
+    return mapping
+
+
+def compute_proba(calendar: pd.DataFrame, X: pd.DataFrame) -> np.ndarray:
+    if cat_model is not None:
+        feature_names = list(cat_model.feature_names_) if hasattr(cat_model, "feature_names_") else list(X.columns)
+        for col in feature_names:
+            if col not in X.columns:
+                X[col] = 0
+        return cat_model.predict_proba(X[feature_names])[:, 1]
+    base_temp = calendar.get("max_temp", pd.Series(0, index=calendar.index)).fillna(0)
+    anomaly = calendar.get("temp_anomaly_pos_roll7", pd.Series(0, index=calendar.index)).fillna(0)
+    days_hot = calendar.get("days_above_50_7", pd.Series(0, index=calendar.index)).fillna(0)
+    score = (base_temp / 60.0) + (anomaly / 20.0) + (days_hot / 5.0)
+    return _sigmoid(score.to_numpy())
+
+
+def refresh_predictions_from_files(db: Session) -> Dict[str, int]:
+    try:
+        supplies = df_utils.read_supplies()
+        fires_df = df_utils.read_fires()
+        temperature = df_utils.read_temperature()
+        weather = df_utils.read_weather()
+    except Exception as e:
+        raise RuntimeError(f"Failed to read source CSV files: {e}")
+
+    sup_daily = df_utils.make_daily_supplies(supplies)
+    temp_daily = df_utils.make_temperature_daily(temperature)
+    weather_daily = df_utils.make_weather_daily(weather)
+    stack_meta = df_utils.build_stack_metadata(supplies, temperature, fires_df)
+
+    calendar = df_utils.build_calendar(sup_daily, temp_daily, fires_df, weather_daily, stack_meta)
+    calendar = calendar.dropna(subset=["date"])
+    calendar = df_utils.enrich_and_impute(calendar)
+    X, y, stack_ids = df_utils.prepare_features(calendar)
+
+    proba = compute_proba(calendar, X.copy())
+    calendar["proba"] = proba
+    calendar["risk_flag"] = calendar["proba"] >= MODEL_THRESHOLD
+
+    try:
+        for model in (Forecast, ClimatePoint, Metric, Fire, Stack):
+            db.query(model).delete()
+
+        fire_records = 0
+        for _, row in fires_df.iterrows():
+            fire = Fire(
+                stack_id=str(row.get("stack_id")),
+                start_date=pd.to_datetime(row.get("start_date")).date(),
+                end_date=pd.to_datetime(row.get("end_date")).date() if pd.notna(row.get("end_date")) else None,
+                report_date=pd.to_datetime(row.get("report_date")).date(),
+                weight_t=None if pd.isna(row.get("weight_t")) else float(row.get("weight_t")),
+                grade=None if pd.isna(row.get("grade")) else str(row.get("grade")),
+                storage_id=None if pd.isna(row.get("storage_id")) else str(row.get("storage_id")),
+            )
+            db.add(fire)
+            fire_records += 1
+
+        storage_map = build_storage_map(temperature, supplies)
+        stack_records = 0
+        for stack_id, group in calendar.groupby("stack_id"):
+            last_row = group.sort_values("date").iloc[-1]
+            location = storage_map.get(stack_id, f"Stack {stack_id}")
+            stack = Stack(
+                id=str(stack_id),
+                location=str(location),
+                temp=float(last_row.get("max_temp", 0) or 0),
+                risk3d=bool(last_row["risk_flag"]),
+                probability=float(last_row["proba"]),
+                grade=str(last_row.get("grade", "UNK")),
+            )
+            db.add(stack)
+            stack_records += 1
+
+        weather_lookup = weather_daily.set_index("date") if not weather_daily.empty else pd.DataFrame().set_index(pd.Index([]))
+        climate_records = 0
+        for _, row in temp_daily.iterrows():
+            date_ts = pd.to_datetime(row["date"])
+            humidity = float(weather_lookup.loc[date_ts, "humidity_mean"]) if date_ts in weather_lookup.index else 0.0
+            wind = float(weather_lookup.loc[date_ts, "wind_avg_mean"]) if date_ts in weather_lookup.index else 0.0
+            cp = ClimatePoint(
+                stack_id=str(row["stack_id"]),
+                point_date=date_ts.date(),
+                temp=float(row.get("max_temp", 0) or 0),
+                humidity=humidity,
+                wind=wind,
+            )
+            db.add(cp)
+            climate_records += 1
+
+        forecast_df = calendar[calendar["proba"] >= MODEL_THRESHOLD].copy()
+        if forecast_df.empty:
+            forecast_df = calendar.nlargest(50, "proba")
+        forecast_records = 0
+        for _, row in forecast_df.iterrows():
+            forecast = Forecast(
+                stack_id=str(row["stack_id"]),
+                fire_date=pd.to_datetime(row["date"]).date(),
+                risk=float(row["proba"]),
+                note=f"Model forecast, grade {row.get('grade', 'UNK')}",
+            )
+            db.add(forecast)
+            forecast_records += 1
+
+        metric_records = 0
+        for stack_id, group in calendar.groupby("stack_id"):
+            y_true = group["target_fire_3d"].astype(int)
+            y_pred = (group["proba"] >= MODEL_THRESHOLD).astype(int)
+            prec, rec, f1, _ = precision_recall_fscore_support(y_true, y_pred, average="binary", zero_division=0)
+            status = "ok" if f1 >= 0.5 else "warning"
+            metric = Metric(stack_id=str(stack_id), recall=float(rec), precision=float(prec), f1=float(f1), status=status)
+            db.add(metric)
+            metric_records += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "stacks": stack_records,
+        "forecast": forecast_records,
+        "climate": climate_records,
+        "fires": fire_records,
+        "metrics": metric_records,
+    }
+
+
+@app.post("/reset-data")
+def reset_data(clear_uploads: bool = True, db: Session = Depends(get_session), username: str = Depends(verify_credentials)):
+    """Clear current predictions and reload everything from CSV files."""
+    if clear_uploads:
+        db.query(UploadHistory).delete()
+    summary = refresh_predictions_from_files(db)
+    return {"status": "ok", "summary": summary}
 
 
 # ---------------------- Seed data ---------------------- #
@@ -353,8 +522,6 @@ def seed(db: Session) -> None:
 @app.on_event("startup")
 def startup() -> None:
     Base.metadata.create_all(bind=engine)
-    with SessionLocal() as db:
-        seed(db)
     global cat_model, cat_model_run_id
     if mlflow is not None and cat_model_run_id:
         try:
@@ -369,6 +536,13 @@ def startup() -> None:
             print("MLFLOW_RUN_ID not provided; prediction endpoint will be disabled.")
         if mlflow is None:
             print("mlflow not installed; prediction endpoint will be disabled.")
+    with SessionLocal() as db:
+        try:
+            summary = refresh_predictions_from_files(db)
+            print(f"Data refreshed from CSV: {summary}")
+        except Exception as e:
+            print(f"Failed to refresh data from CSV, fallback to demo seed: {e}")
+            seed(db)
 
 
 @app.get("/")
@@ -436,7 +610,8 @@ def get_climate(stack_id: str, db: Session = Depends(get_session),
 
 
 @app.get("/metrics", response_model=List[MetricOut])
-def get_metrics(stack_id: Optional[str] = None, db: Session = Depends(get_session)):
+def get_metrics(stack_id: Optional[str] = None, db: Session = Depends(get_session), 
+                username: str = Depends(verify_credentials)):
     query = db.query(Metric)
     if stack_id:
         query = query.filter(Metric.stack_id == stack_id)
@@ -445,8 +620,8 @@ def get_metrics(stack_id: Optional[str] = None, db: Session = Depends(get_sessio
         results.append(
             MetricOut(
                 stack_id=m.stack_id,
-                forecast="Да" if m.f1 >= 0.5 else "Нет",
-                actual="Да",
+                forecast=f"Alerts @>{MODEL_THRESHOLD:.2f}",
+                actual="Fires within 3 days",
                 recall=m.recall,
                 precision=m.precision,
                 f1=m.f1,
@@ -477,9 +652,41 @@ async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_se
                       username: str = Depends(verify_credentials)):
     content = await file.read()
     rows_estimate = max(1, content.count(b"\n"))
-    status = "uploaded" if file.filename.endswith(".csv") else "error"
+    status = "uploaded" if file.filename.lower().endswith(".csv") else "error"
     message = "File accepted and queued" if status == "uploaded" else "CSV expected"
+
     record = UploadHistory(filename=file.filename, status=status, rows=rows_estimate, message=message)
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    if status == "error":
+        return record
+
+    target_name = file.filename
+    lname = target_name.lower()
+    if "supply" in lname:
+        target_name = "supplies.csv"
+    elif "temperature" in lname or "temp" in lname:
+        target_name = "temperature.csv"
+    elif "fire" in lname:
+        target_name = "fires.csv"
+    elif "weather" in lname and not lname.startswith("weather_data"):
+        target_name = f"weather_data_uploaded.csv"
+
+    DATA_PATH.mkdir(parents=True, exist_ok=True)
+    (DATA_PATH / target_name).write_bytes(content)
+
+    try:
+        summary = refresh_predictions_from_files(db)
+        record.status = "processed"
+        record.message = (
+            f"Loaded into DB: {summary['stacks']} stacks, "
+            f"{summary['forecast']} forecast points, {summary['fires']} fires"
+        )
+    except Exception as e:
+        record.status = "error"
+        record.message = f"Processing failed: {e}"
     db.add(record)
     db.commit()
     db.refresh(record)

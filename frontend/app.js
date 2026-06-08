@@ -6,12 +6,12 @@ let climateChart;
 
 const fallback = {
   stacks: [
-    { id: "A12", location: "Штабель 1", temp: 62, risk3d: true, probability: 0.82 },
-    { id: "B14", location: "Штабель 2", temp: 58, risk3d: true, probability: 0.74 },
-    { id: "C07", location: "Штабель 3", temp: 46, risk3d: false, probability: 0.32 },
-    { id: "D03", location: "Штабель 4", temp: 39, risk3d: false, probability: 0.28 },
-    { id: "E22", location: "Штабель 5", temp: 65, risk3d: true, probability: 0.88 },
-    { id: "F11", location: "Штабель 6", temp: 42, risk3d: false, probability: 0.35 },
+    { id: "A12", location: "Yard 1", temp: 62, risk3d: true, probability: 0.82 },
+    { id: "B14", location: "Yard 2", temp: 58, risk3d: true, probability: 0.74 },
+    { id: "C07", location: "Yard 3", temp: 46, risk3d: false, probability: 0.32 },
+    { id: "D03", location: "Yard 4", temp: 39, risk3d: false, probability: 0.28 },
+    { id: "E22", location: "Yard 5", temp: 65, risk3d: true, probability: 0.88 },
+    { id: "F11", location: "Yard 6", temp: 42, risk3d: false, probability: 0.35 },
   ],
   climate: {
     A12: [
@@ -24,24 +24,36 @@ const fallback = {
     ],
   },
   fires: [
-    { id: 1, stack_id: "E22", start_date: "2025-11-23", end_date: "2025-11-25", report_date: "2025-11-24", weight_t: 150.5, grade: "A1", storage_id: "Площадка-4" },
-    { id: 2, stack_id: "A12", start_date: "2025-11-20", end_date: "2025-11-22", report_date: "2025-11-21", weight_t: 200.0, grade: "A1", storage_id: "Площадка-1" },
-    { id: 3, stack_id: "B14", start_date: "2025-11-15", end_date: "2025-11-17", report_date: "2025-11-16", weight_t: 180.3, grade: "A1", storage_id: "Площадка-2" },
+    { id: 1, stack_id: "E22", start_date: "2025-11-23", end_date: "2025-11-25", report_date: "2025-11-24", weight_t: 150.5, grade: "A1", storage_id: "Yard-4" },
+    { id: 2, stack_id: "A12", start_date: "2025-11-20", end_date: "2025-11-22", report_date: "2025-11-21", weight_t: 200.0, grade: "A1", storage_id: "Yard-1" },
+    { id: 3, stack_id: "B14", start_date: "2025-11-15", end_date: "2025-11-17", report_date: "2025-11-16", weight_t: 180.3, grade: "A1", storage_id: "Yard-2" },
+  ],
+  forecast: [
+    { date: "2025-11-23", risk: 0.82, stacks: ["E22"], note: "Model threshold exceeded" },
+    { date: "2025-11-25", risk: 0.72, stacks: ["A12", "B14"], note: "Model threshold exceeded" },
+  ],
+  metrics: [
+    { stack_id: "A12", forecast: "alerts", actual: "fires", recall: 0.82, precision: 0.76, f1: 0.79, status: "ok" },
+    { stack_id: "B14", forecast: "alerts", actual: "fires", recall: 0.78, precision: 0.72, f1: 0.75, status: "ok" },
+    { stack_id: "E22", forecast: "alerts", actual: "fires", recall: 0.85, precision: 0.8, f1: 0.82, status: "ok" },
   ],
   uploads: [
-    { date: "2025-11-22 13:40", file: "temperature.csv", status: "Загружено", rows: 2410, message: "Проверка завершена" },
-    { date: "2025-11-22 13:37", file: "supplies.csv", status: "Загружено", rows: 180, message: "Обновлено 3 показателя" },
-    { date: "2025-11-21 18:12", file: "fires.csv", status: "Ошибка", rows: 0, message: "Нет колонки stack_id" },
+    { date: "2025-11-22 13:40", file: "temperature.csv", status: "uploaded", rows: 2410, message: "Temperature updated" },
+    { date: "2025-11-22 13:37", file: "supplies.csv", status: "uploaded", rows: 180, message: "Found 3 duplicates" },
+    { date: "2025-11-21 18:12", file: "fires.csv", status: "error", rows: 0, message: "stack_id column missing" },
   ],
 };
 
+// Keep all UI data in one place so rendering never crashes if API calls fail.
 const state = {
   stacks: [],
   climate: {},
   fires: [],
+  forecast: [],
+  metrics: [],
   uploads: [],
+  airTempThreshold: 50,
   selectedStack: null,
-  airTempThreshold: 50.0,
 };
 
 let loginScreen,
@@ -71,7 +83,9 @@ let loginScreen,
   firesTable,
   fireStartDate,
   fireEndDate,
-  filterFiresBtn;
+  filterFiresBtn,
+  forecastTable,
+  metricsTable;
 
 function getAuthHeaders() {
   if (!authCredentials) return {};
@@ -161,6 +175,8 @@ document.addEventListener("DOMContentLoaded", () => {
   fireStartDate = document.getElementById("fire-start-date");
   fireEndDate = document.getElementById("fire-end-date");
   filterFiresBtn = document.getElementById("filter-fires");
+  forecastTable = document.querySelector("#forecast-table tbody");
+  metricsTable = document.querySelector("#metrics-table tbody");
 
   if (loginForm) {
     loginForm.addEventListener("submit", async (e) => {
@@ -171,12 +187,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const password = passwordInput.value.trim();
 
       if (!username || !password) {
-        loginError.textContent = "Введите логин и пароль.";
+        loginError.textContent = "Username and password are required.";
         loginError.style.display = "block";
         return;
       }
 
-      loginError.textContent = "Проверяем доступ...";
+      loginError.textContent = "Checking credentials...";
       loginError.style.color = "#7bdcb5";
       loginError.style.display = "block";
 
@@ -192,7 +208,7 @@ document.addEventListener("DOMContentLoaded", () => {
         await init();
       } else {
         authCredentials = null;
-        loginError.textContent = "Неверный логин или пароль. Проверьте консоль для деталей.";
+        loginError.textContent = "Invalid credentials. Please check username/password.";
         loginError.style.color = "#f25f5c";
         loginError.style.display = "block";
       }
@@ -201,7 +217,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   fetch(`${API_BASE}/health`).catch(() => {
     if (loginError) {
-      loginError.textContent = `Нет соединения с ${API_BASE}. Проверьте, запущен ли backend.`;
+      loginError.textContent = `Cannot reach backend at ${API_BASE}. Please start backend server.`;
       loginError.style.display = "block";
     }
   });
@@ -217,7 +233,7 @@ document.addEventListener("DOMContentLoaded", () => {
           showLogin();
         }
       });
-    } catch {
+    } catch (err) {
       showLogin();
     }
   } else {
@@ -230,9 +246,9 @@ function formatDate(date) {
 }
 
 function formatDateRu(dateStr) {
-  if (!dateStr) return "—";
+  if (!dateStr) return "---";
   const date = new Date(dateStr);
-  return new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", year: "numeric" }).format(date);
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(date);
 }
 
 function renderStacks(filter = "") {
@@ -249,15 +265,15 @@ function renderStacks(filter = "") {
   stackTable.innerHTML = filtered
     .map((s, index) => {
       const stackNumber = index + 1;
-      const riskText = s.risk3d ? "Возможное возгорание в ближайшие 3 дня" : "В ближайшие 3 дня возгораний нет";
-      const tempText = typeof s.temp === "number" ? `${s.temp}°C` : "—";
+      const riskText = s.risk3d ? "Possible fire in next 3 days" : "No fire expected in next 3 days";
+      const tempText = typeof s.temp === "number" ? `${s.temp} C` : "-";
       return `
       <tr class="stack-row" data-stack-id="${s.id}" style="cursor: pointer;">
-        <td><strong>Штабель ${stackNumber}</strong><br><span style="color: #7b8a9a; font-size: 12px;">${s.id}</span></td>
-        <td>${s.location || "—"}</td>
+        <td><strong>Stack ${stackNumber}</strong><br><span style="color: #7b8a9a; font-size: 12px;">${s.id}</span></td>
+        <td>${s.location || "-"}</td>
         <td>${tempText}</td>
         <td>${riskText}</td>
-        <td><span class="chip ${s.risk3d ? "risk" : "ok"}">${s.risk3d ? "Риск" : "OK"}</span></td>
+        <td><span class="chip ${s.risk3d ? "risk" : "ok"}">${s.risk3d ? "Risk" : "OK"}</span></td>
       </tr>
     `;
     })
@@ -276,24 +292,24 @@ function selectStack(stackId) {
 
   const sortedStacks = [...state.stacks].sort((a, b) => a.id.localeCompare(b.id));
   const stackIndex = sortedStacks.findIndex((s) => s.id === stackId);
-  if (stackDetailsTitle) stackDetailsTitle.textContent = `Штабель ${stackIndex + 1} (${stack.id})`;
+  if (stackDetailsTitle) stackDetailsTitle.textContent = `Stack ${stackIndex + 1} (${stack.id})`;
   if (stackDetailsSubtitle)
-    stackDetailsSubtitle.textContent = `${stack.location || "—"} · Температура: ${
-      typeof stack.temp === "number" ? `${stack.temp}°C` : "—"
+    stackDetailsSubtitle.textContent = `${stack.location || "-"} - Temperature: ${
+      typeof stack.temp === "number" ? `${stack.temp} C` : "-"
     }`;
 
-  const riskText = stack.risk3d ? "Возможное возгорание в ближайшие 3 дня" : "В ближайшие 3 дня возгораний нет";
-  const probability = typeof stack.probability === "number" ? `${(stack.probability * 100).toFixed(0)}%` : "—";
-  const tempText = typeof stack.temp === "number" ? `${stack.temp}°C` : "—";
+  const riskText = stack.risk3d ? "Possible fire in next 3 days" : "No fire expected in next 3 days";
+  const probability = typeof stack.probability === "number" ? `${(stack.probability * 100).toFixed(0)}%` : "-";
+  const tempText = typeof stack.temp === "number" ? `${stack.temp} C` : "-";
 
   if (stackDetailsContent) {
     stackDetailsContent.classList.remove("muted");
     stackDetailsContent.innerHTML = `
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;">
-        <div class="badge-soft">Площадка: <strong>${stack.location || "—"}</strong></div>
-        <div class="badge-soft">Температура: <strong>${tempText}</strong></div>
-        <div class="badge-soft">Риск 3 суток: <strong>${riskText}</strong></div>
-        <div class="badge-soft">Вероятность: <strong>${probability}</strong></div>
+        <div class="badge-soft">Location: <strong>${stack.location || "-"}</strong></div>
+        <div class="badge-soft">Temperature: <strong>${tempText}</strong></div>
+        <div class="badge-soft">Risk (3d): <strong>${riskText}</strong></div>
+        <div class="badge-soft">Probability: <strong>${probability}</strong></div>
       </div>
     `;
   }
@@ -310,13 +326,52 @@ function renderFires() {
         <td>${formatDateRu(f.start_date)}</td>
         <td>${formatDateRu(f.end_date)}</td>
         <td>${f.stack_id}</td>
-        <td>${f.storage_id || "—"}</td>
-        <td>${typeof f.weight_t === "number" ? f.weight_t.toFixed(1) : "—"}</td>
-        <td>${f.grade || "—"}</td>
+        <td>${f.storage_id || '-'}</td>
+        <td>${typeof f.weight_t === "number" ? f.weight_t.toFixed(1) : '-'}</td>
+        <td>${f.grade || '-'}</td>
       </tr>
     `,
     )
     .join("");
+}
+
+function renderForecast() {
+  if (!forecastTable) return;
+  const rows =
+    state.forecast
+      .slice()
+      .sort((a, b) => new Date(a.date) - new Date(b.date))
+      .map(
+        (f) => `
+      <tr>
+        <td>${formatDateRu(f.date)}</td>
+        <td>${(((f.risk !== undefined && f.risk !== null ? f.risk : 0) * 100)).toFixed(1)}%</td>
+        <td>${(f.stacks || []).join(", ")}</td>
+        <td>${f.note || "No note"}</td>
+      </tr>
+    `,
+      )
+      .join("") || '<tr><td colspan="4">No forecast data</td></tr>';
+  forecastTable.innerHTML = rows;
+}
+
+function renderMetrics() {
+  if (!metricsTable) return;
+  const rows =
+    state.metrics
+      .map(
+        (m) => `
+      <tr>
+        <td>${m.stack_id}</td>
+        <td>${(m.precision * 100).toFixed(1)}%</td>
+        <td>${(m.recall * 100).toFixed(1)}%</td>
+        <td>${(m.f1 * 100).toFixed(1)}%</td>
+        <td><span class="chip ${m.status === "ok" ? "ok" : "risk"}">${m.status}</span></td>
+      </tr>
+    `,
+      )
+      .join("") || '<tr><td colspan="5">No metrics yet</td></tr>';
+  metricsTable.innerHTML = rows;
 }
 
 function renderCards() {
@@ -324,7 +379,7 @@ function renderCards() {
   const safe = Math.max(state.stacks.length - risky, 0);
   if (riskCount) riskCount.textContent = risky.toString();
   if (safeCount) safeCount.textContent = safe.toString();
-  if (syncTime) syncTime.textContent = new Date().toLocaleString("ru-RU");
+  if (syncTime) syncTime.textContent = new Date().toLocaleString("en-GB");
   if (airTempThresholdEl) airTempThresholdEl.textContent = state.airTempThreshold.toFixed(1);
 }
 
@@ -348,9 +403,9 @@ function buildClimateChart(stackId) {
       data: {
         labels,
         datasets: [
-          { label: "Температура, °C", data: temps, borderColor: "#f4a259", backgroundColor: "rgba(244,162,89,0.2)", tension: 0.3 },
-          { label: "Влажность, %", data: humidity, borderColor: "#7bdcb5", backgroundColor: "rgba(123,220,181,0.2)", tension: 0.3, yAxisID: "y1" },
-          { label: "Ветер, м/с", data: wind, borderColor: "#4ac0e0", backgroundColor: "rgba(74,192,224,0.2)", tension: 0.3, yAxisID: "y2" },
+          { label: "Temperature, C", data: temps, borderColor: "#f4a259", backgroundColor: "rgba(244,162,89,0.2)", tension: 0.3 },
+          { label: "Humidity, %", data: humidity, borderColor: "#7bdcb5", backgroundColor: "rgba(123,220,181,0.2)", tension: 0.3, yAxisID: "y1" },
+          { label: "Wind, m/s", data: wind, borderColor: "#4ac0e0", backgroundColor: "rgba(74,192,224,0.2)", tension: 0.3, yAxisID: "y2" },
         ],
       },
       options: {
@@ -367,8 +422,8 @@ function buildClimateChart(stackId) {
     const last = data[data.length - 1];
     if (stackNote) {
       stackNote.textContent = last
-        ? `Последняя точка: ${last.temp}°C, влажность ${last.humidity}%, ветер до ${Math.max(...wind)} м/с`
-        : "Нет данных";
+        ? `Last point: ${last.temp}C, humidity ${last.humidity}%, wind up to ${Math.max(...wind)} m/s`
+        : "No data";
     }
   } else {
     stackChartContainer.style.display = "none";
@@ -377,7 +432,8 @@ function buildClimateChart(stackId) {
 }
 
 function wireEvents() {
-  navButtons?.forEach((btn) =>
+  if (navButtons) {
+    navButtons.forEach((btn) =>
     btn.addEventListener("click", () => {
       navButtons.forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
@@ -385,32 +441,38 @@ function wireEvents() {
       document.getElementById(btn.dataset.view).classList.add("active");
     }),
   );
+  }
 
-  searchStack?.addEventListener("input", (e) => renderStacks(e.target.value));
-  document.getElementById("refresh-history")?.addEventListener("click", renderHistory);
-  chooseFile?.addEventListener("click", () => fileInput.click());
-  fileInput?.addEventListener("change", (e) => {
+  if (searchStack) searchStack.addEventListener("input", (e) => renderStacks(e.target.value));
+  const refreshBtn = document.getElementById("refresh-history");
+  if (refreshBtn) refreshBtn.addEventListener("click", renderHistory);
+  if (chooseFile) chooseFile.addEventListener("click", () => fileInput && fileInput.click());
+  if (fileInput) fileInput.addEventListener("change", (e) => {
     if (e.target.files.length) handleFile(e.target.files[0]);
   });
-  uploadArea?.addEventListener("dragover", (e) => {
+  if (uploadArea) {
+    uploadArea.addEventListener("dragover", (e) => {
     e.preventDefault();
     uploadArea.classList.add("dragover");
   });
-  uploadArea?.addEventListener("dragleave", () => uploadArea.classList.remove("dragover"));
-  uploadArea?.addEventListener("drop", (e) => {
+    uploadArea.addEventListener("dragleave", () => uploadArea.classList.remove("dragover"));
+    uploadArea.addEventListener("drop", (e) => {
     e.preventDefault();
     uploadArea.classList.remove("dragover");
     const file = e.dataTransfer.files[0];
     if (file) handleFile(file);
   });
-  autoValidate?.addEventListener("change", () => {
+  }
+  if (autoValidate) {
+    autoValidate.addEventListener("change", () => {
     if (uploadFeedback) {
-      uploadFeedback.textContent = autoValidate.checked ? "Автопроверка включена" : "Автопроверка выключена";
+      uploadFeedback.textContent = autoValidate.checked ? "Auto-validation enabled" : "Auto-validation disabled";
       uploadFeedback.style.color = "#e6eef2";
     }
   });
+  }
 
-  filterFiresBtn?.addEventListener("click", async () => {
+  if (filterFiresBtn) filterFiresBtn.addEventListener("click", async () => {
     await loadFires();
   });
 
@@ -426,39 +488,66 @@ function wireEvents() {
 function handleFile(file) {
   if (!file.name.endsWith(".csv")) {
     if (uploadFeedback) {
-      uploadFeedback.textContent = "Нужен файл CSV. Выберите корректный файл.";
+      uploadFeedback.textContent = "Only CSV files are supported.";
       uploadFeedback.style.color = "#f25f5c";
     }
     return;
   }
   if (uploadFeedback) {
-    uploadFeedback.textContent = `Загружаем ${file.name}. Подождите...`;
+    uploadFeedback.textContent = `Uploading ${file.name}...`;
     uploadFeedback.style.color = "#e6eef2";
+  }
+
+  if (!authCredentials) {
+    if (uploadFeedback) {
+      uploadFeedback.textContent = "Please login before uploading.";
+      uploadFeedback.style.color = "#f25f5c";
+    }
+    return;
   }
 
   const formData = new FormData();
   formData.append("file", file);
-  fetch(`${API_BASE}/upload`, {
-    method: "POST",
-    body: formData,
-    headers: getAuthHeaders(),
-  })
-    .then((res) => res.json())
-    .then((record) => {
-      state.uploads.unshift({
-        date: new Date(record.created_at || Date.now()).toLocaleString("ru-RU"),
-        file: record.filename || file.name,
-        status: record.status || "Загружено",
-        rows: record.rows || 0,
-        message: record.message || "Обработано",
+  (async () => {
+    try {
+      console.log("Uploading file", file.name);
+      const res = await fetch(`${API_BASE}/upload`, {
+        method: "POST",
+        body: formData,
+        headers: getAuthHeaders(),
+        mode: "cors",
       });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => res.statusText || "Upload failed");
+        if (uploadFeedback) uploadFeedback.textContent = `Upload error: ${msg}`;
+        console.error("Upload failed", res.status, msg);
+        return;
+      }
+      const record = await res.json();
+      state.uploads.unshift({
+        date: new Date(record.created_at || Date.now()).toLocaleString("en-GB"),
+        file: record.filename || file.name,
+        status: record.status || "uploaded",
+        rows: record.rows || 0,
+        message: record.message || "",
+      });
+      if (uploadFeedback) uploadFeedback.textContent = "File received. Processing...";
+      await loadAllData();
+      renderStacks();
+      renderFires();
+      renderForecast();
+      renderMetrics();
       renderHistory();
-      if (uploadFeedback) uploadFeedback.textContent = "Файл принят. Обновили историю загрузок.";
-      loadFires();
-    })
-    .catch(() => {
-      if (uploadFeedback) uploadFeedback.textContent = "Не удалось загрузить файл. Проверьте backend.";
-    });
+      renderCards();
+      if (state.stacks.length > 0) {
+        const firstStack = state.stacks.sort((a, b) => a.id.localeCompare(b.id))[0];
+        selectStack(firstStack.id);
+      }
+    } catch (err) {
+      if (uploadFeedback) uploadFeedback.textContent = "Upload failed. Please check backend.";
+      console.error("Upload exception", err);
+    }
+  })();
 }
 
 function renderHistory() {
@@ -486,7 +575,7 @@ async function loadClimate(stackId) {
   const payload = await safeFetch(`/climate?stack_id=${encodeURIComponent(stackId)}`);
   if (payload && Array.isArray(payload)) {
     state.climate[stackId] = payload.map((p) => ({
-      date: p.date ?? p.point_date,
+      date: p.date ? p.date : p.point_date,
       temp: p.temp,
       humidity: p.humidity,
       wind: p.wind,
@@ -499,8 +588,8 @@ async function loadClimate(stackId) {
 }
 
 async function loadFires() {
-  const startDate = fireStartDate?.value || null;
-  const endDate = fireEndDate?.value || null;
+  const startDate = fireStartDate ? fireStartDate.value : null;
+  const endDate = fireEndDate ? fireEndDate.value : null;
 
   let url = "/fires?";
   const params = [];
@@ -509,7 +598,7 @@ async function loadFires() {
   if (params.length > 0) url += params.join("&");
 
   const firesApi = await safeFetch(url);
-  const data = firesApi ?? fallback.fires;
+  const data = firesApi || fallback.fires;
 
   const filtered = data.filter((f) => {
     const s = new Date(f.start_date);
@@ -525,7 +614,13 @@ async function loadFires() {
 
 async function loadAllData() {
   const stacksApi = await safeFetch("/stacks");
-  state.stacks = stacksApi ?? fallback.stacks;
+  state.stacks = stacksApi || fallback.stacks;
+
+  const forecastApi = await safeFetch("/forecast");
+  state.forecast = forecastApi || fallback.forecast;
+
+  const metricsApi = await safeFetch("/metrics");
+  state.metrics = metricsApi || fallback.metrics;
 
   const thresholdApi = await safeFetch("/air-temp-threshold");
   if (thresholdApi && thresholdApi.threshold) {
@@ -534,13 +629,15 @@ async function loadAllData() {
 
   const uploadsApi = await safeFetch("/upload/history");
   state.uploads =
-    uploadsApi?.map((u) => ({
-      date: new Date(u.created_at || Date.now()).toLocaleString("ru-RU"),
-      file: u.filename,
-      status: u.status,
-      rows: u.rows,
-      message: u.message,
-    })) ?? fallback.uploads;
+    (uploadsApi
+      ? uploadsApi.map((u) => ({
+          date: new Date(u.created_at || Date.now()).toLocaleString("en-GB"),
+          file: u.filename,
+          status: u.status,
+          rows: u.rows,
+          message: u.message,
+        }))
+      : null) || fallback.uploads;
 
   await loadFires();
 }
@@ -549,6 +646,8 @@ async function init() {
   await loadAllData();
   renderStacks();
   renderFires();
+  renderForecast();
+  renderMetrics();
   renderHistory();
   renderCards();
   wireEvents();
